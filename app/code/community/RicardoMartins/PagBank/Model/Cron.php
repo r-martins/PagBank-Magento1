@@ -66,12 +66,18 @@ class RicardoMartins_PagBank_Model_Cron
 
                 $order->cancel();
                 $order->setActionFlag(Mage_Sales_Model_Order::ACTION_FLAG_CANCEL, true);
-                $history = $order->addStatusHistoryComment(
-                    'Pedido cancelado depois de finalizado o prazo para pagamento com PIX.',
-                    false
-                );
-                $history->setIsCustomerNotified(false);
+                $cancelComment = 'Pedido cancelado depois de finalizado o prazo para pagamento com PIX.';
+                $history = $order->addStatusHistoryComment($cancelComment, false);
+                $history->setIsCustomerNotified(true);
                 $order->save();
+                // PB-1135: Magento 1 does not email the customer on cancel().
+                try {
+                    $order->sendOrderUpdateEmail(true, $cancelComment);
+                } catch (Exception $e) {
+                    $helper->writeLog(
+                        'Cancel email failed for order ' . $orderLabel . ' - ' . $e->getMessage()
+                    );
+                }
                 $helper->writeLog(
                     'Order canceled after the deadline for payment with PIX: ' . $orderLabel
                     . ' (deadline ' . $deadline->format(DateTime::ATOM) . ')'

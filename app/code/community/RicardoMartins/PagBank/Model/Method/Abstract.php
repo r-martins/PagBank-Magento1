@@ -27,11 +27,14 @@ class RicardoMartins_PagBank_Model_Method_Abstract extends Mage_Payment_Model_Me
         $comment = '';
         $payment = $order->getPayment();
 
+        $notifyCancel = false;
+
         switch ($status) {
             case RicardoMartins_PagBank_Api_Connect_ResponseInterface::STATUS_CANCELED:
             case RicardoMartins_PagBank_Api_Connect_ResponseInterface::STATUS_DECLINED:
                 $comment = "Order canceled at the payment gateway. Payment status received from the gateway is {$status}";
                 $this->denyOrder($payment);
+                $notifyCancel = $order->getState() == Mage_Sales_Model_Order::STATE_CANCELED;
                 break;
             case RicardoMartins_PagBank_Api_Connect_ResponseInterface::STATUS_PAID:
                 $comment = "Payment status received from the gateway is: {$status}.";
@@ -45,10 +48,37 @@ class RicardoMartins_PagBank_Model_Method_Abstract extends Mage_Payment_Model_Me
         }
 
         if ($comment && !$this->isDuplicateHistoryComment($order, $comment)) {
-            $order->addStatusHistoryComment($comment);
+            $history = $order->addStatusHistoryComment($comment);
+            if ($notifyCancel) {
+                $history->setIsCustomerNotified(true);
+            }
         }
 
         $order->save();
+
+        // PB-1135: Magento 1 does not email the customer on cancel(); send the order update.
+        if ($notifyCancel) {
+            $this->notifyOrderCanceled($order, $comment);
+        }
+    }
+
+    /**
+     * Send the Magento order-update email after a gateway cancellation.
+     * sendOrderUpdateEmail() already respects sales_email/order_comment/enabled.
+     *
+     * @param Mage_Sales_Model_Order $order
+     * @param string $comment
+     * @return void
+     */
+    protected function notifyOrderCanceled($order, $comment)
+    {
+        try {
+            $order->sendOrderUpdateEmail(true, $comment);
+        } catch (Exception $e) {
+            Mage::helper('ricardomartins_pagbank')->writeLog(
+                sprintf('Cancel email failed for order #%s: %s', $order->getIncrementId(), $e->getMessage())
+            );
+        }
     }
 
     /**
